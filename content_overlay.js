@@ -802,8 +802,39 @@
     return /verify you are human|arkose|suspicious activity|account has been locked/i.test(bodyTxt);
   }
 
+  function getScrollTop() {
+    return window.scrollY || document.scrollingElement?.scrollTop || document.documentElement?.scrollTop || 0;
+  }
+
+  function scrollFeedBy(delta) {
+    const before = getScrollTop();
+    try {
+      window.scrollBy({ top: delta, behavior: "smooth" });
+    } catch {
+      window.scrollBy(0, delta);
+    }
+    setTimeout(() => {
+      if (!watcherRunningState) return;
+      const after = getScrollTop();
+      if (Math.abs(after - before) < 8) {
+        const scroller = document.scrollingElement || document.documentElement || document.body;
+        if (scroller) scroller.scrollTop = before + delta;
+        if (Math.abs(getScrollTop() - before) < 8 && delta > 0) {
+          const tweets = document.querySelectorAll('[data-testid="tweet"], article');
+          const last = tweets[tweets.length - 1];
+          if (last) last.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }
+    }, 450);
+  }
+
   function runWatcherScrollStep() {
-    if (!watcherRunningState || isPausedState) return;
+    watcherScrollTimer = null;
+    if (!watcherRunningState) return;
+    if (isPausedState) {
+      scheduleNextWatcherScroll();
+      return;
+    }
 
     if (isChallengeOrAuthWall()) {
       chrome.storage.local.set({
@@ -815,7 +846,7 @@
       return;
     }
 
-    // Pause if a modal/composer is open or user is typing in the overlay.
+    // Pause if user is actively typing in an overlay input.
     if (shadow.activeElement && /^(INPUT|TEXTAREA)$/.test(shadow.activeElement.tagName)) {
       scheduleNextWatcherScroll();
       return;
@@ -831,7 +862,7 @@
 
     scrapeVisibleTweetsForWatcher();
 
-    const curY = window.scrollY;
+    const curY = getScrollTop();
     if (Math.abs(curY - watcherLastScrollY) < 8) {
       watcherStallCount++;
     } else {
@@ -847,25 +878,27 @@
       if (retryBtn) {
         retryBtn.click();
       } else {
-        window.scrollBy({ top: -180, behavior: "smooth" });
+        scrollFeedBy(-180);
         setTimeout(() => {
-          if (watcherRunningState) window.scrollBy({ top: Math.round(window.innerHeight * 0.9), behavior: "smooth" });
-        }, 500);
+          if (watcherRunningState) scrollFeedBy(Math.round(window.innerHeight * 0.9));
+        }, 550);
       }
       watcherStallCount = 0;
     } else {
       const stepRatio = 0.6 + Math.random() * 0.35;
-      window.scrollBy({ top: Math.round(window.innerHeight * stepRatio), behavior: "smooth" });
+      scrollFeedBy(Math.round(window.innerHeight * stepRatio));
     }
 
     scheduleNextWatcherScroll();
   }
 
-  function scheduleNextWatcherScroll() {
+  function scheduleNextWatcherScroll(delayOverrideMs = null) {
     if (watcherScrollTimer) clearTimeout(watcherScrollTimer);
+    watcherScrollTimer = null;
     if (!watcherRunningState) return;
     const baseMs = watcherScrollSecState * 1000;
-    const jitterMs = baseMs * (0.75 + Math.random() * 0.5);
+    const jitterMs =
+      typeof delayOverrideMs === "number" ? delayOverrideMs : baseMs * (0.75 + Math.random() * 0.5);
     watcherScrollTimer = setTimeout(runWatcherScrollStep, jitterMs);
   }
 
@@ -889,7 +922,7 @@
       }
       if (!watcherScrollTimer) {
         scrapeVisibleTweetsForWatcher();
-        scheduleNextWatcherScroll();
+        scheduleNextWatcherScroll(900);
       }
     } else {
       if (watcherObserver) {
@@ -910,9 +943,14 @@
 
   watchToggleBtn.onclick = async () => {
     if (watcherRunningState) {
+      watcherRunningState = false;
+      syncWatcherLifecycle();
       flushWatcherBuffer();
       await chrome.storage.local.set({ watcherRunning: false });
       return;
+    }
+    if (shadow.activeElement && typeof shadow.activeElement.blur === "function") {
+      shadow.activeElement.blur();
     }
     await saveSettingsPatch();
     const q = watchQueryEl.value.trim();
@@ -923,10 +961,14 @@
     }
     watcherStallCount = 0;
     watcherLastScrollY = -1;
+    watcherRunningState = true;
+    isPausedState = false;
     await chrome.storage.local.set({
       watcherRunning: true,
       watcherQuery: q,
       overlayMode: "watch",
+      automationPaused: false,
+      pauseReason: "",
     });
     if (q) {
       const targetSearch = `https://x.com/search?q=${encodeURIComponent(q)}&src=typed_query&f=live`;
@@ -936,6 +978,7 @@
         return;
       }
     }
+    syncWatcherLifecycle();
     scrapeVisibleTweetsForWatcher();
   };
 
