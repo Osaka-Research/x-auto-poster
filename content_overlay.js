@@ -447,9 +447,8 @@
     if (activeEl !== aiBridgeUrlEl) aiBridgeUrlEl.value = settings.aiBridgeUrl || "http://127.0.0.1:8090";
     if (activeEl !== remoteTokenEl) remoteTokenEl.value = settings.remoteToken || "";
 
-    // Show quick token field ONLY if token isn't configured yet
-    const hasToken = !!(settings.remoteToken || "").trim();
-    tokenPrompt.style.display = hasToken ? "none" : "block";
+    // Local Termux bridge is open without a token; keep quick token prompt hidden.
+    tokenPrompt.style.display = "none";
 
     const expanded = !!data.overlayExpanded;
     panel.classList.toggle("open", expanded);

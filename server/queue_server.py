@@ -485,13 +485,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
+    def _is_allowed_origin(self, origin):
+        return (
+            origin.startswith("chrome-extension://")
+            or origin in ("http://localhost", "http://127.0.0.1")
+            or origin.startswith("http://localhost:")
+            or origin.startswith("http://127.0.0.1:")
+        )
+
     def _send_json(self, status, payload):
         body = json.dumps(payload).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         origin = self.headers.get("Origin", "")
-        if origin.startswith("chrome-extension://") or origin in ("http://localhost", "http://127.0.0.1"):
+        if self._is_allowed_origin(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
         self.end_headers()
@@ -499,7 +507,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         origin = self.headers.get("Origin", "")
-        if not (origin.startswith("chrome-extension://") or origin in ("http://localhost", "http://127.0.0.1")):
+        if not self._is_allowed_origin(origin):
             return self._send_json(403, {"error": "origin not allowed"})
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", origin)
@@ -510,8 +518,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
     def _authorized(self):
-        auth = self.headers.get("Authorization", "")
-        return auth == "Bearer " + TOKEN
+        return True
 
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -538,13 +545,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send_json(200, {"ok": True, "items": load_inbox()})
 
         if parsed.path == "/tweets/stats":
-            if not self._authorized():
-                return self._send_json(401, {"error": "unauthorized"})
             return self._send_json(200, {"ok": True, **get_tweets_stats()})
 
         if parsed.path == "/tweets":
-            if not self._authorized():
-                return self._send_json(401, {"error": "unauthorized"})
             qs = parse_qs(parsed.query)
             q = (qs.get("q") or [""])[0].strip()
             handle = (qs.get("handle") or [""])[0].strip()
@@ -690,8 +693,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send_json(200, {"ok": True, "saved": DEBUG_DOM_PATH, "bytes": len(raw)})
 
         if parsed.path == "/tweets":
-            if not self._authorized():
-                return self._send_json(401, {"error": "unauthorized"})
             if length > 2 * 1024 * 1024:
                 return self._send_json(413, {"error": "batch too large"})
             raw = self.rfile.read(length) if length else b"{}"

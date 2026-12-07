@@ -465,16 +465,12 @@ addBtn.onclick = async () => {
 async function draftReplyForTweet(tweet) {
   const { settings = {} } = await chrome.storage.local.get("settings");
   const baseUrl = (settings.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
-  if (!settings.remoteToken) {
-    throw new Error("Paste the token printed by the Termux bridge in Safety limits.");
-  }
   aiStatusEl.textContent = `Asking agy to draft a reply to ${tweet.author || tweet.handle || "tweet"}…`;
+  const headers = { "Content-Type": "application/json" };
+  if (settings.remoteToken) headers.Authorization = `Bearer ${settings.remoteToken}`;
   const response = await fetch(`${baseUrl}/reply`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${settings.remoteToken}`,
-    },
+    headers,
     body: JSON.stringify({
       tweetText: tweet.text,
       author: tweet.author || tweet.handle || "",
@@ -503,13 +499,11 @@ generateBtn.onclick = async () => {
   try {
     const { settings = {} } = await chrome.storage.local.get("settings");
     const baseUrl = (settings.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
-    if (!settings.remoteToken) throw new Error("Paste the token printed by the Termux bridge in Safety limits.");
+    const headers = { "Content-Type": "application/json" };
+    if (settings.remoteToken) headers.Authorization = `Bearer ${settings.remoteToken}`;
     const response = await fetch(`${baseUrl}/generate`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${settings.remoteToken}`,
-      },
+      headers,
       body: JSON.stringify({ prompt }),
     });
     const data = await response.json();

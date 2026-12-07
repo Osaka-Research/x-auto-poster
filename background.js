@@ -451,17 +451,13 @@ function normalizeFeedUrl(value) {
 
 async function requestAiReply(settings, tweet) {
   const baseUrl = (settings.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
-  if (!settings.remoteToken) {
-    throw new Error("Paste the Termux bridge token in Settings first.");
-  }
+  const headers = { "Content-Type": "application/json" };
+  if (settings.remoteToken) headers.Authorization = `Bearer ${settings.remoteToken}`;
   const res = await fetchWithTimeout(
     `${baseUrl}/reply`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${settings.remoteToken}`,
-      },
+      headers,
       body: JSON.stringify({
         tweetText: tweet.text,
         author: tweet.author || tweet.handle || "",
@@ -501,25 +497,24 @@ async function getLearnedDom(settings = null) {
 
   if (!learnedDomSyncedFromBridge) {
     const cfg = settings || (await getSettings());
-    if (cfg?.remoteToken) {
-      try {
-        const baseUrl = (cfg.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
-        const res = await fetchWithTimeout(
-          `${baseUrl}/learned-dom`,
-          { headers: { Authorization: `Bearer ${cfg.remoteToken}` } },
-          5000
-        );
-        if (res.ok) {
-          const data = await res.json().catch(() => ({}));
-          if (data?.learned && typeof data.learned === "object") {
-            localMap = Object.assign({}, data.learned, localMap);
-            await chrome.storage.local.set({ learnedDomMap: localMap });
-          }
-          learnedDomSyncedFromBridge = true;
+    try {
+      const baseUrl = (cfg.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
+      const headers = cfg?.remoteToken ? { Authorization: `Bearer ${cfg.remoteToken}` } : {};
+      const res = await fetchWithTimeout(
+        `${baseUrl}/learned-dom`,
+        { headers },
+        5000
+      );
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data?.learned && typeof data.learned === "object") {
+          localMap = Object.assign({}, data.learned, localMap);
+          await chrome.storage.local.set({ learnedDomMap: localMap });
         }
-      } catch {
-        // Bridge unreachable right now; keep local map.
+        learnedDomSyncedFromBridge = true;
       }
+    } catch {
+      // Bridge unreachable right now; keep local map.
     }
   }
   return localMap;
@@ -547,21 +542,18 @@ async function saveLearnedDomUpdates(settings, updates) {
   await chrome.storage.local.set({ learnedDomMap: merged });
 
   const cfg = settings || (await getSettings());
-  if (cfg?.remoteToken) {
-    const baseUrl = (cfg.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
-    fetchWithTimeout(
-      `${baseUrl}/learned-dom`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${cfg.remoteToken}`,
-        },
-        body: JSON.stringify({ learned: merged }),
-      },
-      6000
-    ).catch(() => {});
-  }
+  const baseUrl = (cfg.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
+  const headers = { "Content-Type": "application/json" };
+  if (cfg?.remoteToken) headers.Authorization = `Bearer ${cfg.remoteToken}`;
+  fetchWithTimeout(
+    `${baseUrl}/learned-dom`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ learned: merged }),
+    },
+    6000
+  ).catch(() => {});
 }
 
 function buildDescriptorFromTaggedEl(el) {
@@ -726,7 +718,6 @@ async function scrollAndCollectTweets({
 
 async function captureAndSendDomSnapshot(tabId) {
   const settings = await getSettings();
-  if (!settings.remoteToken) throw new Error("Bridge token not set.");
   const baseUrl = (settings.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
   const res = await chrome.scripting.executeScript({
     target: { tabId },
@@ -734,14 +725,13 @@ async function captureAndSendDomSnapshot(tabId) {
   });
   const snap = res?.[0]?.result;
   if (!snap) throw new Error("Failed to capture DOM snapshot.");
+  const headers = { "Content-Type": "application/json" };
+  if (settings.remoteToken) headers.Authorization = `Bearer ${settings.remoteToken}`;
   const httpRes = await fetchWithTimeout(
     `${baseUrl}/debug-dom`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${settings.remoteToken}`,
-      },
+      headers,
       body: JSON.stringify(snap),
     },
     15000
@@ -823,12 +813,6 @@ async function maybeTopUpAutoReply(preferredTabId = null) {
 
   const gate = await checkCanPost();
   if (!gate.ok) return;
-
-  if (!settings.remoteToken) {
-    await setAutoReplyStatus({ error: "Set the Termux bridge token in Settings." });
-    await setLiveStatus(false, "Missing bridge token", "Set the Termux bridge token in Settings.");
-    return;
-  }
 
   try {
     const scanned = await scrollAndCollectTweets({
@@ -958,9 +942,6 @@ async function handleRunAutoReplyNow(msg, senderTabId = null) {
   isProcessing = true;
   try {
     const settings = await getSettings();
-    if (!settings.remoteToken) {
-      return { ok: false, error: "Paste the Termux bridge token in Settings first." };
-    }
     const { automationPaused, pauseReason } = await chrome.storage.local.get([
       "automationPaused",
       "pauseReason",
@@ -1102,9 +1083,6 @@ async function handleReplyToTweet(msg, senderTabId = null) {
   isProcessing = true;
   try {
     const settings = await getSettings();
-    if (!settings.remoteToken) {
-      return { ok: false, error: "Paste the Termux bridge token in Settings first." };
-    }
     const gate = await checkCanPost({ skipIntervalGate: !!msg?.skipIntervalGate });
     if (!gate.ok && !msg?.draftOnly) {
       return { ok: false, error: gate.reason };
@@ -2484,11 +2462,6 @@ async function scheduleNextLoopStep(delayMs) {
 async function handleStartLoop(msg, senderTabId = null) {
   const settings = await getSettings();
   const query = typeof msg?.searchQuery === "string" ? msg.searchQuery.trim() : (settings.autoReplySearchQuery || "").trim();
-  if (!settings.remoteToken) {
-    const err = "Paste your Termux bridge token first.";
-    await setLiveStatus(false, err, err);
-    return { ok: false, error: err };
-  }
   const { automationPaused, pauseReason } = await chrome.storage.local.get([
     "automationPaused",
     "pauseReason",
@@ -2601,11 +2574,6 @@ async function runHumanLoopStep(preferredTabId = null) {
     }
 
     const settings = await getSettings();
-    if (!settings.remoteToken) {
-      await chrome.storage.local.set({ loopRunning: false, loopNextStepAt: 0 });
-      await setLiveStatus(false, "Missing Termux bridge token.", "Missing Termux bridge token.");
-      return;
-    }
 
     const rawQuery = (state.loopQuery || settings.autoReplySearchQuery || "").trim();
     const chosenQuery = pickSearchQuery(rawQuery);
@@ -3704,8 +3672,7 @@ function xClickAndReplyOnPageInjected(tweet, replyText, learnedDom = {}) {
 // ============================================================================
 
 async function aiLocateAndAct(tabId, settings, goal, mode, textToType = "", learnKey = null) {
-  if (!settings?.remoteToken) return { ok: false, error: "No bridge token" };
-  const baseUrl = (settings.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
+  const baseUrl = (settings?.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
 
   const tagRes = await chrome.scripting.executeScript({
     target: { tabId },
@@ -3716,14 +3683,13 @@ async function aiLocateAndAct(tabId, settings, goal, mode, textToType = "", lear
     return { ok: false, error: "No visible DOM elements to inspect" };
   }
 
+  const headers = { "Content-Type": "application/json" };
+  if (settings?.remoteToken) headers.Authorization = `Bearer ${settings.remoteToken}`;
   const httpRes = await fetchWithTimeout(
     `${baseUrl}/locate`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${settings.remoteToken}`,
-      },
+      headers,
       body: JSON.stringify({
         goal,
         url: tagged.url,
@@ -4107,7 +4073,7 @@ async function handleWatcherTweets(msg) {
     let dbTotal = null;
     let bridgeError = "";
 
-    if (cfg.remoteToken && tweets.length > 0) {
+    if (tweets.length > 0) {
       const baseUrl = (cfg.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
       try {
         const res = await fetchWithTimeout(
@@ -4116,7 +4082,6 @@ async function handleWatcherTweets(msg) {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              Authorization: `Bearer ${cfg.remoteToken}`,
             },
             body: JSON.stringify({ tweets, sourceUrl, query }),
           },
@@ -4136,8 +4101,6 @@ async function handleWatcherTweets(msg) {
       } catch (err) {
         bridgeError = err?.message || "Bridge offline";
       }
-    } else if (!cfg.remoteToken) {
-      bridgeError = "No bridge token (saving to browser DB only)";
     }
 
     const watcherStats = {
@@ -4171,28 +4134,26 @@ async function handleWatcherStats() {
     let dbPath = "";
     let bridgeError = "";
 
-    if (cfg.remoteToken) {
-      const baseUrl = (cfg.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
-      try {
-        const res = await fetchWithTimeout(
-          `${baseUrl}/tweets/stats`,
-          { headers: { Authorization: `Bearer ${cfg.remoteToken}` } },
-          5000
-        );
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data.ok) {
-            bridgeSynced = true;
-            dbTotal = data.total;
-            uniqueAuthors = data.uniqueAuthors;
-            dbPath = data.dbPath || "";
-          }
-        } else {
-          bridgeError = `Bridge HTTP ${res.status}`;
+    const baseUrl = (cfg.aiBridgeUrl || "http://127.0.0.1:8090").replace(/\/+$/, "");
+    try {
+      const res = await fetchWithTimeout(
+        `${baseUrl}/tweets/stats`,
+        {},
+        5000
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.ok) {
+          bridgeSynced = true;
+          dbTotal = data.total;
+          uniqueAuthors = data.uniqueAuthors;
+          dbPath = data.dbPath || "";
         }
-      } catch (err) {
-        bridgeError = err?.message || "Bridge offline";
+      } else {
+        bridgeError = `Bridge HTTP ${res.status}`;
       }
+    } catch (err) {
+      bridgeError = err?.message || "Bridge offline";
     }
 
     const watcherStats = {
